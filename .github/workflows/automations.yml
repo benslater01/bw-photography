@@ -1,0 +1,63 @@
+name: Business automations
+
+on:
+  schedule:
+    - cron: "*/30 * * * *"   # every 30 min: capture leads, publish due posts
+    - cron: "7 13 * * *"     # daily ~8am Eastern: digest, follow-ups, session reminders
+  workflow_dispatch:
+    inputs:
+      command:
+        description: "Command to run, e.g. 'leads report' or 'social publish-due'"
+        required: true
+        default: "setup check"
+      dry_run:
+        description: "Preview only, send nothing"
+        type: boolean
+        default: true
+
+concurrency:
+  group: automations
+  cancel-in-progress: false
+
+jobs:
+  run:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    env:
+      AZURE_TENANT_ID: ${{ secrets.AZURE_TENANT_ID }}
+      AZURE_CLIENT_ID: ${{ secrets.AZURE_CLIENT_ID }}
+      AZURE_CLIENT_SECRET: ${{ secrets.AZURE_CLIENT_SECRET }}
+      META_PAGE_ACCESS_TOKEN: ${{ secrets.META_PAGE_ACCESS_TOKEN }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: pip install .
+      - name: Check config
+        if: hashFiles('config.yaml') == ''
+        run: echo "::notice::No config.yaml committed yet, so scheduled jobs are skipped. See README step 5."
+
+      - name: Frequent jobs
+        if: github.event.schedule == '*/30 * * * *' && hashFiles('config.yaml') != ''
+        run: |
+          status=0
+          bw leads sync || status=1
+          bw social publish-due || status=1
+          exit $status
+
+      - name: Daily jobs
+        if: github.event.schedule == '7 13 * * *' && hashFiles('config.yaml') != ''
+        run: |
+          status=0
+          bw schedule reminders || status=1
+          bw leads followups || status=1
+          bw email digest || status=1
+          exit $status
+
+      - name: Manual run
+        if: github.event_name == 'workflow_dispatch'
+        env:
+          COMMAND: ${{ inputs.command }}
+          DRY: ${{ inputs.dry_run && '--dry-run' || '' }}
+        run: bw $DRY $COMMAND

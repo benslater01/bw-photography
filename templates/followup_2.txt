@@ -1,0 +1,7 @@
+Subject: One last note from $business_name
+
+Hi $first_name,
+
+I don't want to crowd your inbox, so this is my last follow-up. If the timing isn't right, no worries at all. If you'd still like to plan your $session_type, just reply and we'll pick it right back up.
+
+$signature

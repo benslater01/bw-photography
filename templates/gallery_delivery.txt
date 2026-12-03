@@ -1,0 +1,10 @@
+Subject: Your gallery is ready!
+
+Hi $first_name,
+
+Your photos are ready! You can view and download your gallery here:
+$gallery_link
+
+I'd be so grateful for a review if you loved your experience: $review_link
+
+$signature

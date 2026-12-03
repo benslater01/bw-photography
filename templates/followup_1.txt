@@ -1,0 +1,9 @@
+Subject: Still thinking about your $session_type?
+
+Hi $first_name,
+
+Just checking in on your $session_type inquiry. Happy to answer any questions about packages, timing or what to wear.
+
+When you're ready, you can book a time here: $booking_link
+
+$signature

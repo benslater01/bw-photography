@@ -1,0 +1,71 @@
+# Copy to config.yaml and fill in. Secrets do NOT go here; see .env.example.
+
+business:
+  name: BW Photography
+  owner_name: ""
+  owner_email: owner@yourdomain.com      # where the daily digest goes
+  timezone: America/New_York
+  booking_link: https://yourdomain.com/book
+  signature: |
+    Warmly,
+    BW Photography
+
+microsoft:
+  # The business mailbox the automations read and send from.
+  mailbox: hello@yourdomain.com
+  # Find with: GET https://graph.microsoft.com/v1.0/sites/{tenant}.sharepoint.com:/sites/{site-name}
+  # (or run `bw setup check` after filling everything else in). Looks like "host,guid,guid".
+  sharepoint_site_id: ""
+  leads_list_name: Photography Leads
+  state_folder: bw-automation
+
+leads:
+  # Sender addresses of your website form notifications (e.g. Squarespace, Wix, WordPress forms).
+  website_form_senders:
+    - form-submission@squarespace.info
+  form_lookback_days: 7
+  auto_reply_new_leads: true
+  followup_after_days: 3
+  max_followups: 2
+  # Column headers in your booking platform's CSV export.
+  booking_csv_columns:
+    name: Name
+    email: Email
+    phone: Phone
+    session_type: Project Type
+    event_date: Event Date
+    message: Notes
+    id: Id
+
+scheduling:
+  reminder_hours_ahead: 48
+  business_hours:
+    mon: "09:00-18:00"
+    tue: "09:00-18:00"
+    wed: "09:00-18:00"
+    thu: "09:00-18:00"
+    fri: "09:00-18:00"
+    sat: "08:00-17:00"
+    sun: closed
+  session_types:
+    portrait:
+      name: Portrait Session
+      duration_minutes: 60
+      buffer_minutes: 30
+      location: Studio
+    family:
+      name: Family Session
+      duration_minutes: 90
+      buffer_minutes: 30
+      location: Location TBD
+    consult:
+      name: Consultation Call
+      duration_minutes: 30
+      buffer_minutes: 0
+      location: Phone
+
+social:
+  facebook_page_id: ""
+  instagram_user_id: ""      # the Instagram Business account linked to the Page
+  api_version: v23.0
+  queue_file: posts/queue.yaml

@@ -1,0 +1,14 @@
+Subject: See you soon! Your $session_type on $session_date
+
+Hi $first_name,
+
+Quick reminder that your $session_type is on $session_date at $session_time at $location.
+
+A few tips:
+- Arrive about 10 minutes early so we can settle in.
+- Bring any outfit changes or props we talked about.
+- If the weather looks rough, I'll reach out about options.
+
+Can't wait!
+
+$signature

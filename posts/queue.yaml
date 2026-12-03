@@ -1,0 +1,14 @@
+# Social media queue. `bw social publish-due` posts anything whose time has passed
+# and records it in SharePoint so nothing is posted twice.
+# Times are in your business timezone unless you add an offset.
+# Instagram needs a public https image URL (e.g. a direct link from your gallery host or CDN).
+
+posts: []
+#  - id: 2026-12-holiday-minis
+#    publish_at: 2026-12-10T18:00
+#    platforms: [instagram, facebook]
+#    image_url: https://example.com/images/holiday-minis.jpg
+#    caption: |
+#      Holiday mini sessions are open! 20 minutes, 10 edited images, cozy studio setup.
+#      Link in bio to grab a spot.
+#    hashtags: [holidayminis, familyphotography, portraitphotographer]

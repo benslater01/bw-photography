@@ -1,0 +1,12 @@
+Subject: Thanks for reaching out to $business_name!
+
+Hi $first_name,
+
+Thank you so much for getting in touch about a $session_type. I'd love to hear more about what you have in mind.
+
+You can see my availability and grab a time for a quick call here:
+$booking_link
+
+If it's easier, just reply to this email with a few dates that work for you.
+
+$signature
