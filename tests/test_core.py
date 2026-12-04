@@ -164,3 +164,29 @@ Pixieset Studio Manager"""
 def test_unknown_questions_dont_break_parsing():
     got = parse_form_email("Name: Al\nHow did you hear about us: Instagram\nEmail: al@x.com")
     assert got["name"] == "Al" and got["email"] == "al@x.com"
+
+
+def test_parse_pixieset_inquiry_layout():
+    # Same layout as a real Pixieset "New inquiry form submission!" email, fake details.
+    body = """Name:
+Alex Rivera
+
+Email address:
+alex.rivera@example.com
+
+Phone Number:
+5550101234
+
+Session Type:
+Wedding
+
+Date (if applicable):
+6/12/2027
+
+Comments:
+
+
+Submitted via your website BW Photography"""
+    got = parse_form_email(body)
+    assert got == {"name": "Alex Rivera", "email": "alex.rivera@example.com", "phone": "5550101234",
+                   "session_type": "Wedding", "event_date": "6/12/2027"}

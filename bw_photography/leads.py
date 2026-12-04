@@ -34,13 +34,15 @@ FORM_LABELS = {
     "tell us about your session": "message", "anything else": "message",
 }
 EMAIL_RE = re.compile(r"[\w.+-]+@[\w-]+\.[\w.-]+")
-LABEL_RE = re.compile(r"^([A-Za-z ?'/]{2,40}?)\s*[:\-]\s*(.*)$")
+LABEL_RE = re.compile(r"^([A-Za-z ?'/()]{2,40}?)\s*[:\-]\s*(.*)$")
 # Lines that mark the end of the form content (notification footers).
-FOOTER_RE = re.compile(r"^(view (in|inquiry|lead|contact)|reply |manage |sent (via|from)|you received|"
+FOOTER_RE = re.compile(r"^(view (in|inquiry|lead|contact)|reply |manage |(sent|submitted) (via|from|through)|you received|"
                        r"powered by|unsubscribe|©|pixieset\b)", re.I)
 
 
 def _label_key(text: str) -> str | None:
+    """'Date (if applicable):' -> 'date'."""
+    text = re.sub(r"\(.*?\)", "", text)
     return FORM_LABELS.get(text.strip().lower().rstrip(":?").strip())
 
 
