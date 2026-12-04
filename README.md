@@ -42,21 +42,30 @@ Emails are plain text files in `templates/`. Edit them freely; `$first_name`, `$
 
 ## Setup
 
-### 1. Register an app in the business tenant
+### 1. Create the app in Microsoft (about 10 minutes)
 
-Sign in to <https://entra.microsoft.com> **as an admin of the business tenant**.
+Use an **admin account for the business Microsoft 365**, in a private/incognito browser window so you aren't signed in as anyone else.
 
-1. **App registrations → New registration.** Name it "BW Automations", single tenant. Copy the *Application (client) ID* and *Directory (tenant) ID*.
-2. **Certificates & secrets → New client secret.** Copy the value (shown once).
-3. **API permissions → Add → Microsoft Graph → Application permissions:**
-   - `Sites.Selected`
-   - `Mail.ReadWrite`, `Mail.Send`, `Calendars.ReadWrite`
+1. Go to <https://entra.microsoft.com> and sign in.
+2. In the left menu: **Entra ID → App registrations → + New registration**.
+3. Name: `BW Automations`. Leave everything else as is. Click **Register**.
+4. On the page that opens, copy these two into a note:
+   - **Application (client) ID**
+   - **Directory (tenant) ID**
+5. Left menu: **Certificates & secrets → + New client secret**. Description `automations`, expiry **24 months**, click **Add**.
+6. Copy the **Value** column right away (it's hidden once you leave the page). This is a password: keep it private.
+7. Left menu: **API permissions → + Add a permission → Microsoft Graph → Application permissions**. Search for and tick each of these, then click **Add permissions**:
+   - `Mail.ReadWrite`
+   - `Mail.Send`
+   - `Calendars.ReadWrite`
+   - `Sites.ReadWrite.All`
+8. Click **Grant admin consent for (your business)** and confirm. Each permission should show a green tick.
 
-   Then **Grant admin consent**.
+Put a reminder in your calendar to make a new secret before it expires.
 
-### 2. Limit the app to the business mailbox (recommended)
+### 2. Limit it to the business mailbox (only if others have mailboxes)
 
-Application mail permissions apply to every mailbox in the tenant by default. Scope them to just the business mailbox with Exchange RBAC for Applications. In Exchange Online PowerShell:
+As set up above, the app could read any mailbox in your Microsoft 365. If the business mailbox is the only one, skip this step. If other people have mailboxes, ask whoever manages your Microsoft 365 to run the commands below (Exchange Online PowerShell), or ask Claude to walk you through it.
 
 ```powershell
 Connect-ExchangeOnline
@@ -67,23 +76,17 @@ New-ManagementScope -Name "BW Mailbox" -RecipientRestrictionFilter "PrimarySmtpA
 }
 ```
 
-Then remove the three mail/calendar permissions from the app in Entra (keep `Sites.Selected`), since the RBAC assignment now grants them for that one mailbox only. The `<enterprise-app-object-id>` is under **Enterprise applications**, not App registrations.
+Then remove `Mail.ReadWrite`, `Mail.Send` and `Calendars.ReadWrite` from the app's API permissions in Entra. The object ID is under **Enterprise applications → BW Automations**.
 
-### 3. Give the app one SharePoint site
+### 3. Pick the SharePoint site (about 5 minutes)
 
-Pick (or create) a SharePoint site for the business, e.g. `yourdomain.sharepoint.com/sites/Studio`. In [Graph Explorer](https://developer.microsoft.com/graph/graph-explorer), signed in as an admin:
+This is where the leads list will live.
 
-```
-GET https://graph.microsoft.com/v1.0/sites/yourdomain.sharepoint.com:/sites/Studio
-```
+1. Go to <https://www.office.com>, open **SharePoint**, and open the business site (or click **+ Create site → Team site**, name it `Studio`).
+2. Copy the address from your browser, up to the site name. For example: `https://yourbusiness.sharepoint.com/sites/Studio`
+3. Put it in `config.yaml` as `sharepoint_site`.
 
-Copy the `id` into `config.yaml`. Then grant the app write access to only that site:
-
-```
-POST https://graph.microsoft.com/v1.0/sites/{site-id}/permissions
-{ "roles": ["write"],
-  "grantedToIdentities": [{ "application": { "id": "<client-id>", "displayName": "BW Automations" } }] }
-```
+`Sites.ReadWrite.All` lets the app use every SharePoint site in your business. For tighter control, use `Sites.Selected` instead and grant the one site through Graph Explorer (`POST /sites/{site-id}/permissions` with `roles: ["write"]` for the app).
 
 ### 4. Connect Instagram and Facebook
 

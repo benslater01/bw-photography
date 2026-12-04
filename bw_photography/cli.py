@@ -5,6 +5,7 @@ import argparse
 import sys
 from datetime import date, datetime
 from pathlib import Path
+from urllib.parse import urlparse
 
 from .config import Config, load_config
 from .graph import GraphClient
@@ -15,6 +16,17 @@ from .store import STATUSES, LeadStore, StateStore
 
 def graph_client(cfg: Config, dry_run: bool) -> GraphClient:
     return GraphClient(cfg.azure_tenant_id, cfg.azure_client_id, cfg.azure_client_secret, dry_run=dry_run)
+
+
+def resolve_site_id(graph: GraphClient, site: str) -> str:
+    """Accept either a SharePoint site address (https://x.sharepoint.com/sites/Studio) or a site ID."""
+    if not site:
+        raise SystemExit("Set microsoft.sharepoint_site in config.yaml to your SharePoint site address.")
+    if not site.startswith("http"):
+        return site
+    parsed = urlparse(site.rstrip("/"))
+    path = parsed.path or "/"
+    return graph.get(f"/sites/{parsed.netloc}:{path}", params={"$select": "id"})["id"]
 
 
 def meta_client(cfg: Config, dry_run: bool) -> MetaClient | None:
@@ -104,6 +116,7 @@ def main(argv: list[str] | None = None) -> None:
         return
 
     graph = graph_client(cfg, dry)
+    cfg.site_id = resolve_site_id(graph, cfg.site_id)
 
     if args.area == "setup":
         if args.action == "check":

@@ -13,9 +13,8 @@ business:
 microsoft:
   # The business mailbox the automations read and send from.
   mailbox: hello@yourdomain.com
-  # Find with: GET https://graph.microsoft.com/v1.0/sites/{tenant}.sharepoint.com:/sites/{site-name}
-  # (or run `bw setup check` after filling everything else in). Looks like "host,guid,guid".
-  sharepoint_site_id: ""
+  # The web address of the SharePoint site for the business (copy it from your browser).
+  sharepoint_site: https://yourdomain.sharepoint.com/sites/Studio
   leads_list_name: Photography Leads
   state_folder: bw-automation
 
