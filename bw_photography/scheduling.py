@@ -49,7 +49,7 @@ def free_slots(busy: list[tuple[datetime, datetime]], open_at: datetime, close_a
 
 
 def busy_blocks(graph: GraphClient, cfg: Config, start: datetime, end: datetime) -> list[tuple[datetime, datetime]]:
-    events = graph.get_all(f"/users/{cfg.mailbox}/calendarView", params={
+    events = graph.get_all("/me/calendarView", params={
         "startDateTime": start.astimezone(timezone.utc).isoformat(),
         "endDateTime": end.astimezone(timezone.utc).isoformat(),
         "$select": "start,end,showAs,isCancelled",
@@ -92,7 +92,7 @@ def book(graph: GraphClient, cfg: Config, type_key: str, start: datetime, client
             raise SystemExit("That time overlaps another event (including buffer). Use --force to book anyway.")
 
     body = "\n".join(filter(None, [st.description, notes, f"Client: {client_name} <{client_email}>"]))
-    graph.post(f"/users/{cfg.mailbox}/events", {
+    graph.post("/me/events", {
         "subject": f"{st.name}: {client_name}",
         "body": {"contentType": "Text", "content": body},
         "start": {"dateTime": start.astimezone(cfg.timezone).replace(tzinfo=None).isoformat(),
@@ -108,7 +108,7 @@ def book(graph: GraphClient, cfg: Config, type_key: str, start: datetime, client
     print(f"Booked {st.name} for {client_name} on {start.astimezone(cfg.timezone):%a %b %d at %-I:%M%p}. "
           f"Outlook sends the invite to {client_email}.")
 
-    store = LeadStore(graph, cfg.site_id, cfg.leads_list_name)
+    store = LeadStore(graph, cfg.leads_folder)
     for lead in store.all():
         if lead.email and lead.email == client_email.lower() and lead.status != "Booked":
             lead.status = "Booked"
@@ -120,7 +120,7 @@ def book(graph: GraphClient, cfg: Config, type_key: str, start: datetime, client
 def reminders(graph: GraphClient, cfg: Config, hours_ahead: int | None = None) -> None:
     now = datetime.now(timezone.utc)
     end = now + timedelta(hours=hours_ahead or cfg.reminder_hours_ahead)
-    events = graph.get_all(f"/users/{cfg.mailbox}/calendarView", params={
+    events = graph.get_all("/me/calendarView", params={
         "startDateTime": now.isoformat(), "endDateTime": end.isoformat(),
         "$select": "id,subject,start,location,attendees,categories,isCancelled", "$top": "200",
     }, headers=UTC_TZ)
@@ -143,5 +143,5 @@ def reminders(graph: GraphClient, cfg: Config, hours_ahead: int | None = None) -
                 "location": (e.get("location") or {}).get("displayName") or "the location we discussed",
             })
             sent += 1
-        graph.patch(f"/users/{cfg.mailbox}/events/{e['id']}", {"categories": cats + [REMINDED_CATEGORY]})
+        graph.patch(f"/me/events/{e['id']}", {"categories": cats + [REMINDED_CATEGORY]})
     print(f"Reminders: {sent} sent.")

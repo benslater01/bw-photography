@@ -9,10 +9,10 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 from .config import Config
-from .email_manager import TEXT_BODY, send_template
+from .email_manager import send_template
 from .graph import GraphClient
 from .meta import MetaClient
-from .store import STATUSES, Lead, LeadStore
+from .store import STATUSES, TEXT_BODY, Lead, LeadStore
 
 CAPTURED_CATEGORY = "BW Lead Captured"
 
@@ -99,7 +99,7 @@ def from_form_emails(graph: GraphClient, cfg: Config) -> list[tuple[Lead, str]]:
     if not cfg.inquiry_senders:
         return []
     since = (datetime.now(timezone.utc) - timedelta(days=cfg.form_lookback_days)).strftime("%Y-%m-%dT%H:%M:%SZ")
-    messages = graph.get_all(f"/users/{cfg.mailbox}/mailFolders/inbox/messages", params={
+    messages = graph.get_all("/me/mailFolders/inbox/messages", params={
         "$filter": f"receivedDateTime ge {since}",
         "$select": "id,subject,from,body,receivedDateTime,categories",
         "$top": "100",
@@ -208,7 +208,7 @@ def first_name(name: str) -> str:
 
 
 def sync(graph: GraphClient, cfg: Config, meta: MetaClient | None, auto_reply: bool) -> None:
-    store = LeadStore(graph, cfg.site_id, cfg.leads_list_name)
+    store = LeadStore(graph, cfg.leads_folder)
     existing = store.all()
 
     form = from_form_emails(graph, cfg)
@@ -236,13 +236,13 @@ def sync(graph: GraphClient, cfg: Config, meta: MetaClient | None, auto_reply: b
 
     # Tag every processed form email (new or duplicate) so it isn't parsed again.
     for message_id in message_ids.values():
-        graph.patch(f"/users/{cfg.mailbox}/messages/{message_id}", {"categories": [CAPTURED_CATEGORY]})
+        graph.patch(f"/me/messages/{message_id}", {"categories": [CAPTURED_CATEGORY]})
 
     print(f"Lead sync: {len(new)} new, {len(updates)} updated, {len(existing) + len(new)} total.")
 
 
 def import_csv(graph: GraphClient, cfg: Config, path: Path) -> None:
-    store = LeadStore(graph, cfg.site_id, cfg.leads_list_name)
+    store = LeadStore(graph, cfg.leads_folder)
     new, updates = merge(store.all(), from_booking_csv(path, cfg.booking_csv_columns))
     for lead in new:
         store.add(lead)
@@ -260,7 +260,7 @@ def due_for_followup(leads: list[Lead], now: datetime, after_days: int, max_foll
 
 
 def followups(graph: GraphClient, cfg: Config) -> None:
-    store = LeadStore(graph, cfg.site_id, cfg.leads_list_name)
+    store = LeadStore(graph, cfg.leads_folder)
     now = datetime.now(timezone.utc)
     due = due_for_followup(store.all(), now, cfg.followup_after_days, cfg.max_followups)
     for lead in due:
@@ -277,7 +277,7 @@ def followups(graph: GraphClient, cfg: Config) -> None:
 def set_status(graph: GraphClient, cfg: Config, who: str, status: str) -> None:
     if status not in STATUSES:
         raise SystemExit(f"Status must be one of: {', '.join(STATUSES)}")
-    store = LeadStore(graph, cfg.site_id, cfg.leads_list_name)
+    store = LeadStore(graph, cfg.leads_folder)
     who_l = who.lower()
     matches = [l for l in store.all() if l.email == who_l or who_l in l.name.lower()]
     if len(matches) != 1:
@@ -288,7 +288,7 @@ def set_status(graph: GraphClient, cfg: Config, who: str, status: str) -> None:
 
 
 def report(graph: GraphClient, cfg: Config) -> None:
-    leads = LeadStore(graph, cfg.site_id, cfg.leads_list_name).all()
+    leads = LeadStore(graph, cfg.leads_folder).all()
     by_status = Counter(l.status for l in leads)
     by_source = Counter(l.source for l in leads)
     print(f"{len(leads)} leads")

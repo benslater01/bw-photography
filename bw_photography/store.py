@@ -1,4 +1,10 @@
-"""Storage in the business SharePoint site: a Microsoft List for leads, JSON files for state."""
+"""Storage inside the business mailbox (no SharePoint needed).
+
+Leads are Outlook contacts in a "Leads" contact folder. Each lead's status is an Outlook
+category ("Lead: New", "Lead: Booked", ...) so it can be changed by hand in Outlook.
+Small state documents (e.g. which social posts went out) are kept as drafts in a
+"BW Automation" mail folder.
+"""
 from __future__ import annotations
 
 import json
@@ -10,20 +16,12 @@ from .graph import GraphClient, GraphError
 
 STATUSES = ["New", "Contacted", "Followed Up", "Booked", "Lost"]
 SOURCES = ["Website", "Pixieset", "Instagram DM", "Facebook DM", "Booking Platform", "Email", "Manual"]
-
-LEAD_COLUMNS = [
-    {"name": "Email", "text": {}},
-    {"name": "Phone", "text": {}},
-    {"name": "Source", "choice": {"choices": SOURCES}},
-    {"name": "SourceId", "text": {}},
-    {"name": "Status", "choice": {"choices": STATUSES}},
-    {"name": "SessionType", "text": {}},
-    {"name": "EventDate", "text": {}},
-    {"name": "Message", "text": {"allowMultipleLines": True}},
-    {"name": "LastContacted", "dateTime": {}},
-    {"name": "FollowUps", "number": {}},
-    {"name": "Notes", "text": {"allowMultipleLines": True}},
-]
+STATUS_PREFIX = "Lead: "
+STATUS_COLORS = {"New": "preset7", "Contacted": "preset3", "Followed Up": "preset1",
+                 "Booked": "preset4", "Lost": "preset0"}  # blue, yellow, orange, green, red
+PROP_ID = "String {6f1d2c3a-8b4e-4f2a-9c7d-1e5b3a9d0c42} Name BWLead"
+NOTES_MARKER = "--- Your notes (kept when the automation updates this contact) ---"
+TEXT_BODY = {"Prefer": 'outlook.body-content-type="text"'}
 
 
 @dataclass
@@ -41,120 +39,164 @@ class Lead:
     followups: int = 0
     notes: str = ""
     item_id: str = ""
-    extra: dict = field(default_factory=dict)
+    other_categories: list[str] = field(default_factory=list)
 
-    def to_fields(self) -> dict[str, Any]:
-        fields: dict[str, Any] = {
-            "Title": self.name or "(no name)",
-            "Email": self.email,
-            "Phone": self.phone,
-            "Source": self.source,
-            "SourceId": self.source_id,
-            "Status": self.status,
-            "SessionType": self.session_type,
-            "EventDate": self.event_date,
-            "Message": self.message[:5000],
-            "FollowUps": self.followups,
-            "Notes": self.notes,
-        }
+    def summary(self) -> str:
+        facts = [f"Status: {self.status}", f"Source: {self.source}"]
+        if self.session_type:
+            facts.append(f"Session: {self.session_type}")
+        if self.event_date:
+            facts.append(f"Date: {self.event_date}")
         if self.last_contacted:
-            fields["LastContacted"] = self.last_contacted.astimezone(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
-        return fields
+            facts.append(f"Last contacted: {self.last_contacted:%b %d, %Y}")
+        if self.followups:
+            facts.append(f"Follow-ups sent: {self.followups}")
+        parts = ["\n".join(facts)]
+        if self.message:
+            parts.append("Their message:\n" + self.message)
+        parts.append(NOTES_MARKER + ("\n" + self.notes if self.notes else ""))
+        return "\n\n".join(parts) + "\n"
+
+    def to_contact(self) -> dict[str, Any]:
+        first, _, last = (self.name or "").partition(" ")
+        data = {
+            "source": self.source, "source_id": self.source_id, "status": self.status,
+            "session_type": self.session_type, "event_date": self.event_date, "message": self.message[:8000],
+            "followups": self.followups,
+            "last_contacted": self.last_contacted.astimezone(timezone.utc).isoformat() if self.last_contacted else None,
+        }
+        return {
+            "givenName": first,
+            "surname": last,
+            "displayName": self.name or self.email or "(no name)",
+            "emailAddresses": [{"address": self.email, "name": self.name or self.email}] if self.email else [],
+            "mobilePhone": self.phone or None,
+            "categories": [STATUS_PREFIX + self.status] + self.other_categories,
+            "personalNotes": self.summary(),
+            "singleValueExtendedProperties": [{"id": PROP_ID, "value": json.dumps(data)}],
+        }
 
     @classmethod
-    def from_item(cls, item: dict) -> "Lead":
-        f = item.get("fields", {})
-        last = f.get("LastContacted")
+    def from_contact(cls, c: dict) -> "Lead":
+        data: dict = {}
+        for prop in c.get("singleValueExtendedProperties") or []:
+            if prop.get("id", "").lower() == PROP_ID.lower():
+                try:
+                    data = json.loads(prop.get("value") or "{}")
+                except ValueError:
+                    data = {}
+        cats = c.get("categories") or []
+        status_cats = [x[len(STATUS_PREFIX):] for x in cats if x.startswith(STATUS_PREFIX)]
+        status = next((s for s in status_cats if s in STATUSES), data.get("status") or "New")
+        emails = c.get("emailAddresses") or []
+        phones = [c.get("mobilePhone")] + (c.get("businessPhones") or []) + (c.get("homePhones") or [])
+        notes_text = c.get("personalNotes") or ""
+        notes = notes_text.split(NOTES_MARKER, 1)[1].strip() if NOTES_MARKER in notes_text else (
+            notes_text.strip() if not data else "")
+        last = data.get("last_contacted")
         return cls(
-            name=f.get("Title", ""),
-            email=(f.get("Email") or "").lower(),
-            phone=f.get("Phone") or "",
-            source=f.get("Source") or "",
-            source_id=f.get("SourceId") or "",
-            status=f.get("Status") or "New",
-            session_type=f.get("SessionType") or "",
-            event_date=f.get("EventDate") or "",
-            message=f.get("Message") or "",
-            last_contacted=datetime.fromisoformat(last.replace("Z", "+00:00")) if last else None,
-            followups=int(f.get("FollowUps") or 0),
-            notes=f.get("Notes") or "",
-            item_id=str(item.get("id", "")),
+            name=c.get("displayName") or "",
+            email=(emails[0].get("address") or "").lower() if emails else "",
+            phone=next((p for p in phones if p), ""),
+            source=data.get("source") or "Manual",
+            source_id=data.get("source_id") or f"contact:{c.get('id')}",
+            status=status,
+            session_type=data.get("session_type") or "",
+            event_date=data.get("event_date") or "",
+            message=data.get("message") or "",
+            last_contacted=datetime.fromisoformat(last) if last else None,
+            followups=int(data.get("followups") or 0),
+            notes=notes,
+            item_id=str(c.get("id", "")),
+            other_categories=[x for x in cats if not x.startswith(STATUS_PREFIX)],
         )
 
 
 class LeadStore:
-    def __init__(self, graph: GraphClient, site_id: str, list_name: str):
+    def __init__(self, graph: GraphClient, folder_name: str = "Leads"):
         self.graph = graph
-        self.site_id = site_id
-        self.list_name = list_name
-        self._list_id: str | None = None
+        self.folder_name = folder_name
+        self._folder_id: str | None = None
 
-    def _find_list(self) -> str | None:
-        lists = self.graph.get_all(f"/sites/{self.site_id}/lists",
-                                   params={"$select": "id,displayName"})
-        for lst in lists:
-            if lst.get("displayName") == self.list_name:
-                return lst["id"]
-        return None
+    def _find_folder(self) -> str | None:
+        folders = self.graph.get_all("/me/contactFolders", params={"$select": "id,displayName"})
+        return next((f["id"] for f in folders if f.get("displayName") == self.folder_name), None)
 
     @property
-    def list_id(self) -> str:
-        if self._list_id is None:
-            self._list_id = self._find_list()
-            if not self._list_id:
-                raise GraphError(f"List '{self.list_name}' not found. Run: bw setup leads-list")
-        return self._list_id
+    def folder_id(self) -> str:
+        if self._folder_id is None:
+            self._folder_id = self._find_folder()
+            if not self._folder_id:
+                raise GraphError(f"No '{self.folder_name}' contact folder yet. Run: bw setup leads")
+        return self._folder_id
 
-    def ensure_list(self) -> str:
-        existing = self._find_list()
-        if existing:
-            self._list_id = existing
-            return existing
-        created = self.graph.post(f"/sites/{self.site_id}/lists", {
-            "displayName": self.list_name,
-            "columns": LEAD_COLUMNS,
-            "list": {"template": "genericList"},
-        })
-        self._list_id = created.get("id", "dry-run")
-        return self._list_id
+    def ensure(self) -> None:
+        self._folder_id = self._find_folder()
+        if not self._folder_id:
+            self._folder_id = (self.graph.post("/me/contactFolders", {"displayName": self.folder_name}) or {}
+                               ).get("id", "dry-run")
+            print(f"Created the '{self.folder_name}' contact folder in Outlook.")
+        existing = {c["displayName"] for c in self.graph.get_all("/me/outlook/masterCategories")}
+        for status, color in STATUS_COLORS.items():
+            name = STATUS_PREFIX + status
+            if name not in existing:
+                self.graph.post("/me/outlook/masterCategories", {"displayName": name, "color": color})
+        print("Lead status categories are set up in Outlook.")
 
     def all(self) -> list[Lead]:
-        items = self.graph.get_all(f"/sites/{self.site_id}/lists/{self.list_id}/items",
-                                   params={"$expand": "fields", "$top": "500"})
-        return [Lead.from_item(i) for i in items]
+        contacts = self.graph.get_all(f"/me/contactFolders/{self.folder_id}/contacts", params={
+            "$top": "100",
+            "$select": "id,displayName,emailAddresses,mobilePhone,businessPhones,homePhones,categories,personalNotes",
+            "$expand": f"singleValueExtendedProperties($filter=id eq '{PROP_ID}')",
+        })
+        return [Lead.from_contact(c) for c in contacts]
 
     def add(self, lead: Lead) -> str:
-        item = self.graph.post(f"/sites/{self.site_id}/lists/{self.list_id}/items",
-                               {"fields": lead.to_fields()}) or {}
-        lead.item_id = str(item.get("id", ""))
+        created = self.graph.post(f"/me/contactFolders/{self.folder_id}/contacts", lead.to_contact()) or {}
+        lead.item_id = str(created.get("id", ""))
         return lead.item_id
 
     def update(self, lead: Lead) -> None:
-        self.graph.patch(f"/sites/{self.site_id}/lists/{self.list_id}/items/{lead.item_id}/fields",
-                         lead.to_fields())
+        self.graph.patch(f"/me/contacts/{lead.item_id}", lead.to_contact())
 
 
 class StateStore:
-    """Small JSON documents kept in the site's document library (e.g. which posts were published)."""
+    """JSON documents saved as drafts in a 'BW Automation' mail folder."""
 
-    def __init__(self, graph: GraphClient, site_id: str, folder: str):
+    def __init__(self, graph: GraphClient, folder_name: str = "BW Automation"):
         self.graph = graph
-        self.site_id = site_id
-        self.folder = folder.strip("/")
+        self.folder_name = folder_name
+        self._folder_id: str | None = None
 
-    def _path(self, name: str) -> str:
-        return f"/sites/{self.site_id}/drive/root:/{self.folder}/{name}:/content"
+    def _folder(self) -> str:
+        if self._folder_id:
+            return self._folder_id
+        folders = self.graph.get_all("/me/mailFolders", params={"$select": "id,displayName", "$top": "100"})
+        found = next((f["id"] for f in folders if f.get("displayName") == self.folder_name), None)
+        if not found:
+            found = (self.graph.post("/me/mailFolders", {"displayName": self.folder_name}) or {}).get("id", "")
+        self._folder_id = found
+        return found
+
+    def _find(self, name: str) -> dict | None:
+        folder = self._folder()
+        if not folder:
+            return None
+        msgs = self.graph.get_all(f"/me/mailFolders/{folder}/messages", params={
+            "$filter": f"subject eq 'bw-state: {name}'", "$select": "id,body"}, headers=TEXT_BODY)
+        return msgs[0] if msgs else None
 
     def load(self, name: str) -> dict:
-        try:
-            content = self.graph.get(self._path(name), raw=True)
-        except GraphError as e:
-            if e.status == 404:
-                return {}
-            raise
-        return json.loads(content or b"{}")
+        msg = self._find(name)
+        if not msg:
+            return {}
+        return json.loads((msg.get("body") or {}).get("content") or "{}")
 
     def save(self, name: str, data: dict) -> None:
-        self.graph.request("PUT", self._path(name),
-                           data=json.dumps(data, indent=2, default=str).encode(),
-                           headers={"Content-Type": "application/json"})
+        body = {"contentType": "Text", "content": json.dumps(data, indent=1, default=str)}
+        msg = self._find(name)
+        if msg:
+            self.graph.patch(f"/me/messages/{msg['id']}", {"body": body})
+        else:
+            self.graph.post(f"/me/mailFolders/{self._folder()}/messages",
+                            {"subject": f"bw-state: {name}", "body": body})

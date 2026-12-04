@@ -1,0 +1,39 @@
+name: Sign in to Microsoft
+
+# Run this once to connect the business mailbox, and again if a run ever says the
+# sign-in expired. Open the running job and expand "Sign in" to see your code.
+on:
+  workflow_dispatch:
+
+concurrency:
+  group: automations
+  cancel-in-progress: false
+
+jobs:
+  signin:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    env:
+      TOKEN_KEY: ${{ secrets.TOKEN_KEY }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: pip install .
+      - name: Check secret
+        run: |
+          if [ -z "$TOKEN_KEY" ]; then
+            echo "::error::Add a repository secret named TOKEN_KEY first (any long random password). See README."
+            exit 1
+          fi
+      - name: Sign in
+        run: |
+          cfg=config.yaml; [ -f "$cfg" ] || cfg=config.example.yaml
+          bw --config "$cfg" login
+      - name: Lock sign-in
+        run: openssl enc -aes-256-cbc -pbkdf2 -salt -in .token-cache.json -out .token-cache.enc -pass env:TOKEN_KEY
+      - uses: actions/cache/save@v4
+        with:
+          path: .token-cache.enc
+          key: ms-signin-${{ github.run_id }}

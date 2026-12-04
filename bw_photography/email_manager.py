@@ -7,14 +7,13 @@ from .config import Config
 from .graph import GraphClient
 from . import templates
 
-TEXT_BODY = {"Prefer": 'outlook.body-content-type="text"'}
 
 
 def send_template(graph: GraphClient, cfg: Config, template: str, to: str,
                   variables: dict[str, str] | None = None) -> str:
     merged = {**cfg.template_vars(), **(variables or {})}
     subject, body = templates.render(cfg.templates_dir, template, merged)
-    graph.send_mail(cfg.mailbox, [to], subject, body)
+    graph.send_mail([to], subject, body)
     return subject
 
 
@@ -23,7 +22,7 @@ def recent_inbox(graph: GraphClient, cfg: Config, hours: int = 24, unread_only: 
     flt = f"receivedDateTime ge {since}"
     if unread_only:
         flt += " and isRead eq false"
-    return graph.get_all(f"/users/{cfg.mailbox}/mailFolders/inbox/messages", params={
+    return graph.get_all("/me/mailFolders/inbox/messages", params={
         "$filter": flt,
         "$select": "id,subject,from,receivedDateTime,bodyPreview,categories,isRead",
         "$top": "100",
@@ -56,6 +55,6 @@ def send_digest(graph: GraphClient, cfg: Config, lead_emails: set[str]) -> int:
         return 0
     body = build_digest(messages, cfg, lead_emails)
     today = datetime.now(cfg.timezone).strftime("%a %b %d")
-    graph.send_mail(cfg.mailbox, [cfg.owner_email], f"Inbox digest for {today}", body)
+    graph.send_mail([cfg.owner_email], f"Inbox digest for {today}", body)
     print(f"Inbox digest sent to {cfg.owner_email} ({len(messages)} messages).")
     return len(messages)

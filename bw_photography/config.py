@@ -37,9 +37,9 @@ class Config:
     owner_email: str
     mailbox: str
     timezone: ZoneInfo
-    site_id: str
-    leads_list_name: str = "Photography Leads"
-    state_folder: str = "bw-automation"
+    leads_folder: str = "Leads"
+    state_folder: str = "BW Automation"
+    token_cache: Path = Path(".token-cache.json")
     booking_link: str = ""
     signature: str = ""
     templates_dir: Path = Path("templates")
@@ -59,10 +59,7 @@ class Config:
     social_queue: Path = Path("posts/queue.yaml")
     booking_csv_columns: dict = field(default_factory=dict)
 
-    # secrets
-    azure_tenant_id: str = ""
-    azure_client_id: str = ""
-    azure_client_secret: str = ""
+    # secret
     meta_page_access_token: str = ""
 
     @property
@@ -105,9 +102,9 @@ def load_config(path: str | Path = "config.yaml") -> Config:
         signature=biz.get("signature", ""),
         timezone=ZoneInfo(biz.get("timezone", "America/New_York")),
         mailbox=ms["mailbox"],
-        site_id=str(ms.get("sharepoint_site") or ms.get("sharepoint_site_id") or ""),
-        leads_list_name=ms.get("leads_list_name", "Photography Leads"),
-        state_folder=ms.get("state_folder", "bw-automation"),
+        leads_folder=ms.get("leads_folder", "Leads"),
+        state_folder=ms.get("state_folder", "BW Automation"),
+        token_cache=Path(os.environ.get("MS_TOKEN_CACHE_FILE") or base / ".token-cache.json"),
         templates_dir=base / raw.get("templates_dir", "templates"),
         form_senders=[s.lower() for s in leads.get("website_form_senders", [])],
         pixieset_senders=[s.lower() for s in leads.get("pixieset_senders", [])],
@@ -124,8 +121,5 @@ def load_config(path: str | Path = "config.yaml") -> Config:
         meta_ig_user_id=str(social.get("instagram_user_id", "")),
         meta_api_version=social.get("api_version", "v23.0"),
         social_queue=base / social.get("queue_file", "posts/queue.yaml"),
-        azure_tenant_id=os.environ.get("AZURE_TENANT_ID", ""),
-        azure_client_id=os.environ.get("AZURE_CLIENT_ID", ""),
-        azure_client_secret=os.environ.get("AZURE_CLIENT_SECRET", ""),
         meta_page_access_token=os.environ.get("META_PAGE_ACCESS_TOKEN", ""),
     )

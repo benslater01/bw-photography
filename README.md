@@ -1,24 +1,71 @@
 # BW Photography automations
 
-Four managers for the business, run as scheduled scripts:
+Four managers for the business, run automatically on a schedule:
 
 | Manager | What it does |
 |---|---|
-| **Leads** | Pulls website form and Pixieset inquiry notifications (from the inbox), Instagram and Facebook DMs, and CSV exports into one Microsoft List. Auto-replies to new leads, sends up to two follow-ups, tracks status (New, Contacted, Followed Up, Booked, Lost). |
-| **Email** | Sends templated emails from the business mailbox and a daily digest of unread mail to the owner. |
+| **Leads** | Turns Pixieset inquiry emails (and any other website form emails), Instagram DMs and Facebook DMs into Outlook contacts in a **Leads** folder. Auto-replies, sends up to two follow-ups, and tracks each lead's status with a colored Outlook category. |
+| **Email** | Sends templated emails from the business mailbox and a daily digest of unread mail. |
 | **Scheduling** | Shows open slots from business hours and the Outlook calendar, books sessions (Outlook sends the invite), marks the lead Booked, and emails clients a reminder before their session. |
 | **Social** | Publishes a queue of Instagram and Facebook posts (`posts/queue.yaml`) when they come due. Never double-posts. |
 
-Everything runs against the **business Microsoft 365 tenant** through its own Entra app, so it's completely separate from any personal Microsoft account you've connected elsewhere. Leads live in a SharePoint list you can open in Microsoft Lists, Teams or Excel.
+It works with Microsoft 365 Email Essentials from GoDaddy. It needs no admin access, app registration or SharePoint: you sign in once as the business mailbox, and everything lives in that mailbox.
+
+## Working with leads in Outlook
+
+- Open **People/Contacts → Leads** in Outlook (desktop, web or phone).
+- Each lead's notes show the source, session type, date and their message. Write your own notes under the "Your notes" line and they're kept.
+- Change a lead's status by changing its category: **Lead: New, Lead: Contacted, Lead: Followed Up, Lead: Booked, Lead: Lost**. Follow-ups stop once a lead is Booked or Lost.
+- Contacts you add to the Leads folder by hand are treated as leads too.
+
+## Setup
+
+### 1. Add two things to GitHub (5 minutes)
+
+1. Copy `config.example.yaml` to `config.yaml` and fill in your details (or ask Claude to). It holds no passwords.
+2. In this repository on GitHub, go to **Settings → Secrets and variables → Actions → New repository secret**:
+   - Name `TOKEN_KEY`, value: any long random password (25+ characters). It locks your saved sign-in. You never need to type it again.
+
+### 2. Sign in to Microsoft (2 minutes)
+
+1. On GitHub, open the **Actions** tab → **Sign in to Microsoft** → **Run workflow**.
+2. Click the run that appears, then the **signin** job, then expand the **Sign in** step. It shows a web address and a code.
+3. Open the address, enter the code, sign in with the **business email**, and accept.
+4. The run turns green when it's done.
+5. Run **Business automations** with the command `setup leads` and dry run **off**. This creates the Leads folder and status categories in Outlook.
+6. Run it again with `setup check` to confirm everything connects.
+
+The sign-in refreshes itself every run. If the automations stop for more than a week, or the business email's password changes, a run will fail and say so: just run **Sign in to Microsoft** again.
+
+### 3. Connect Instagram and Facebook
+
+1. Make sure Instagram is a **Business or Creator** account linked to the studio's **Facebook Page**.
+2. At <https://developers.facebook.com> create an app (type *Business*) and add the permissions: `pages_show_list`, `pages_read_engagement`, `pages_manage_posts`, `pages_messaging`, `instagram_basic`, `instagram_content_publish`, `instagram_manage_messages`, `business_management`.
+3. In Meta Business Settings, create a **System User**, assign it the Page and Instagram account, and generate a token with those permissions. System user tokens don't expire, which is what you want for scheduled jobs.
+4. Find the IDs: `GET https://graph.facebook.com/v23.0/me/accounts` gives the Page ID; `GET /{page-id}?fields=instagram_business_account` gives the Instagram user ID.
+
+Reading DMs requires Meta's app review for the messaging permissions. Posting works before that for accounts that have a role on the app.
+
+Then add `META_PAGE_ACCESS_TOKEN` as a repository secret and the two IDs in `config.yaml`.
+
+### What runs when
+
+- **Every 30 minutes:** `leads sync`, `social publish-due`
+- **Daily around 8am Eastern:** `schedule reminders`, `leads followups`, `email digest`
+
+You can run any command by hand from **Actions → Business automations → Run workflow** (dry run is on by default there, so it only shows what it would do).
+
+Keep this repository private.
 
 ## Commands
 
 ```
-bw setup check                      # verify mailbox, calendar, SharePoint and Meta access
-bw setup leads-list                 # create the "Photography Leads" list (once)
+bw login                            # sign in (when running on your own computer)
+bw setup check                      # verify mailbox, calendar, contacts and Meta access
+bw setup leads                      # create the Leads folder and status categories (once)
 
 bw leads sync                       # capture new inquiries, auto-reply
-bw leads import-csv export.csv      # import from your booking platform
+bw leads import-csv export.csv      # import a CSV of contacts
 bw leads followups                  # nudge leads who haven't replied
 bw leads set-status jane@x.com Booked
 bw leads report
@@ -36,90 +83,11 @@ bw social upcoming
 bw social publish-due
 ```
 
-Add `--dry-run` before any command to read real data but only print what would be sent or changed. Try that first.
+Add `--dry-run` before any command to only print what would be sent or changed.
 
-Emails are plain text files in `templates/`. Edit them freely; `$first_name`, `$session_type`, `$booking_link` and `$signature` are filled in automatically.
+Emails are plain text files in `templates/`. `$first_name`, `$session_type`, `$booking_link` and `$signature` are filled in automatically.
 
-## Setup
-
-### 1. Create the app in Microsoft (about 10 minutes)
-
-Use an **admin account for the business Microsoft 365**, in a private/incognito browser window so you aren't signed in as anyone else.
-
-1. Go to <https://entra.microsoft.com> and sign in.
-2. In the left menu: **Entra ID → App registrations → + New registration**.
-3. Name: `BW Automations`. Leave everything else as is. Click **Register**.
-4. On the page that opens, copy these two into a note:
-   - **Application (client) ID**
-   - **Directory (tenant) ID**
-5. Left menu: **Certificates & secrets → + New client secret**. Description `automations`, expiry **24 months**, click **Add**.
-6. Copy the **Value** column right away (it's hidden once you leave the page). This is a password: keep it private.
-7. Left menu: **API permissions → + Add a permission → Microsoft Graph → Application permissions**. Search for and tick each of these, then click **Add permissions**:
-   - `Mail.ReadWrite`
-   - `Mail.Send`
-   - `Calendars.ReadWrite`
-   - `Sites.ReadWrite.All`
-8. Click **Grant admin consent for (your business)** and confirm. Each permission should show a green tick.
-
-Put a reminder in your calendar to make a new secret before it expires.
-
-### 2. Limit it to the business mailbox (only if others have mailboxes)
-
-As set up above, the app could read any mailbox in your Microsoft 365. If the business mailbox is the only one, skip this step. If other people have mailboxes, ask whoever manages your Microsoft 365 to run the commands below (Exchange Online PowerShell), or ask Claude to walk you through it.
-
-```powershell
-Connect-ExchangeOnline
-New-ServicePrincipal -AppId <client-id> -ObjectId <enterprise-app-object-id> -DisplayName "BW Automations"
-New-ManagementScope -Name "BW Mailbox" -RecipientRestrictionFilter "PrimarySmtpAddress -eq 'hello@yourdomain.com'"
-"Application Mail.ReadWrite","Application Mail.Send","Application Calendars.ReadWrite" | % {
-  New-ManagementRoleAssignment -App <client-id> -Role $_ -CustomResourceScope "BW Mailbox"
-}
-```
-
-Then remove `Mail.ReadWrite`, `Mail.Send` and `Calendars.ReadWrite` from the app's API permissions in Entra. The object ID is under **Enterprise applications → BW Automations**.
-
-### 3. Pick the SharePoint site (about 5 minutes)
-
-This is where the leads list will live.
-
-1. Go to <https://www.office.com>, open **SharePoint**, and open the business site (or click **+ Create site → Team site**, name it `Studio`).
-2. Copy the address from your browser, up to the site name. For example: `https://yourbusiness.sharepoint.com/sites/Studio`
-3. Put it in `config.yaml` as `sharepoint_site`.
-
-`Sites.ReadWrite.All` lets the app use every SharePoint site in your business. For tighter control, use `Sites.Selected` instead and grant the one site through Graph Explorer (`POST /sites/{site-id}/permissions` with `roles: ["write"]` for the app).
-
-### 4. Connect Instagram and Facebook
-
-1. Make sure Instagram is a **Business or Creator** account linked to the studio's **Facebook Page**.
-2. At <https://developers.facebook.com> create an app (type *Business*) and add the permissions: `pages_show_list`, `pages_read_engagement`, `pages_manage_posts`, `pages_messaging`, `instagram_basic`, `instagram_content_publish`, `instagram_manage_messages`, `business_management`.
-3. In Meta Business Settings, create a **System User**, assign it the Page and Instagram account, and generate a token with those permissions. System user tokens don't expire, which is what you want for scheduled jobs.
-4. Find the IDs: `GET https://graph.facebook.com/v23.0/me/accounts` gives the Page ID; `GET /{page-id}?fields=instagram_business_account` gives the Instagram user ID.
-
-Reading DMs requires Meta's app review for the messaging permissions. Posting works before that for accounts that have a role on the app.
-
-### 5. Configure and test
-
-```
-pip install -e .
-cp config.example.yaml config.yaml    # fill in mailbox, site id, form senders, hours, session types, Meta IDs
-cp .env.example .env                  # fill in secrets (never committed)
-bw setup check
-bw setup leads-list
-bw --dry-run leads sync
-```
-
-For `website_form_senders` and `pixieset_senders`, open a recent notification and copy the sender address. Pixieset notifications must arrive in the business mailbox: set it as the notification email in Pixieset, or forward them there with an Outlook rule (then the sender will be whoever forwards them). If an inquiry form uses unusual question labels, add them to `FORM_LABELS` in `bw_photography/leads.py`.
-
-### 6. Turn on the schedule
-
-`.github/workflows/automations.yml` runs:
-
-- **every 30 minutes:** `leads sync`, `social publish-due`
-- **daily around 8am Eastern:** `schedule reminders`, `leads followups`, `email digest`
-
-To enable it, commit your `config.yaml` (it holds no secrets) and add repository secrets under **Settings → Secrets and variables → Actions**: `AZURE_TENANT_ID`, `AZURE_CLIENT_ID`, `AZURE_CLIENT_SECRET`, `META_PAGE_ACCESS_TOKEN`. You can run any command by hand from the **Actions** tab (dry run is on by default there).
-
-Keep this repository private.
+Pixieset inquiries are recognized by their sender (`pixieset_senders` in `config.yaml`). If you add questions to your inquiry form, add their labels to `FORM_LABELS` in `bw_photography/leads.py`.
 
 ## Development
 

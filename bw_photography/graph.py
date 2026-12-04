@@ -1,17 +1,25 @@
-"""Microsoft Graph client using app-only (client credentials) auth.
+"""Microsoft Graph client that signs in as the business mailbox user (delegated access).
 
-It signs in as the Entra app registered in the business tenant, so it is
-independent of any personal Microsoft account.
+No admin approval or app registration is needed: you sign in once with a code
+(`bw login`), and the saved sign-in is refreshed automatically after that.
 """
 from __future__ import annotations
 
 import json
+import os
 import time
+from pathlib import Path
 from typing import Any
 
 import requests
 
 GRAPH = "https://graph.microsoft.com/v1.0"
+# Microsoft's own public client for Graph scripts ("Microsoft Graph Command Line Tools").
+DEFAULT_CLIENT_ID = "14d82eec-204b-4c2f-b7e8-296a70dab67e"
+SCOPES = ["Mail.ReadWrite", "Mail.Send", "Calendars.ReadWrite", "Contacts.ReadWrite",
+          "MailboxSettings.ReadWrite", "User.Read"]
+NEEDS_LOGIN = ("Not signed in to Microsoft, or the sign-in expired. "
+               "Run the 'Sign in to Microsoft' workflow in GitHub Actions (or `bw login` locally).")
 
 
 class GraphError(RuntimeError):
@@ -21,28 +29,51 @@ class GraphError(RuntimeError):
 
 
 class GraphClient:
-    def __init__(self, tenant_id: str, client_id: str, client_secret: str,
+    def __init__(self, cache_path: Path, client_id: str = DEFAULT_CLIENT_ID,
                  dry_run: bool = False, session: requests.Session | None = None):
-        if not (tenant_id and client_id and client_secret):
-            raise GraphError("AZURE_TENANT_ID, AZURE_CLIENT_ID and AZURE_CLIENT_SECRET must be set")
         import msal  # imported here so tests don't need it
 
-        self._app = msal.ConfidentialClientApplication(
-            client_id,
-            authority=f"https://login.microsoftonline.com/{tenant_id}",
-            client_credential=client_secret,
-        )
+        self.cache_path = Path(cache_path)
+        self.cache = msal.SerializableTokenCache()
+        if self.cache_path.exists():
+            self.cache.deserialize(self.cache_path.read_text())
+        self._app = msal.PublicClientApplication(
+            client_id, authority="https://login.microsoftonline.com/organizations", token_cache=self.cache)
         self._session = session or requests.Session()
         self.dry_run = dry_run
 
-    def _token(self) -> str:
-        result = self._app.acquire_token_for_client(scopes=["https://graph.microsoft.com/.default"])
+    def _save_cache(self) -> None:
+        if self.cache.has_state_changed:
+            self.cache_path.write_text(self.cache.serialize())
+            os.chmod(self.cache_path, 0o600)
+
+    def login(self) -> str:
+        flow = self._app.initiate_device_flow(scopes=SCOPES)
+        if "user_code" not in flow:
+            raise GraphError(f"Could not start sign-in: {flow.get('error_description')}")
+        print("\n" + "=" * 60)
+        print(f"  Go to:      {flow['verification_uri']}")
+        print(f"  Enter code: {flow['user_code']}")
+        print("  Sign in with the BUSINESS email and accept. You have 15 minutes.")
+        print("=" * 60 + "\n", flush=True)
+        result = self._app.acquire_token_by_device_flow(flow)
         if "access_token" not in result:
             raise GraphError(f"Sign-in failed: {result.get('error')}: {result.get('error_description')}")
+        self._save_cache()
+        return result.get("id_token_claims", {}).get("preferred_username", "")
+
+    def _token(self) -> str:
+        accounts = self._app.get_accounts()
+        if not accounts:
+            raise GraphError(NEEDS_LOGIN)
+        result = self._app.acquire_token_silent(SCOPES, account=accounts[0])
+        if not result or "access_token" not in result:
+            raise GraphError(NEEDS_LOGIN)
+        self._save_cache()
         return result["access_token"]
 
     def request(self, method: str, path: str, *, params: dict | None = None, json_body: Any = None,
-                data: bytes | None = None, headers: dict | None = None, raw: bool = False) -> Any:
+                headers: dict | None = None) -> Any:
         url = path if path.startswith("http") else GRAPH + path
         if self.dry_run and method.upper() != "GET":
             preview = json.dumps(json_body, indent=2, default=str)[:1500] if json_body is not None else ""
@@ -51,15 +82,12 @@ class GraphClient:
         for attempt in range(5):
             hdrs = {"Authorization": f"Bearer {self._token()}"}
             hdrs.update(headers or {})
-            resp = self._session.request(method, url, params=params, json=json_body, data=data,
-                                         headers=hdrs, timeout=60)
+            resp = self._session.request(method, url, params=params, json=json_body, headers=hdrs, timeout=60)
             if resp.status_code in (429, 503, 504) and attempt < 4:
                 time.sleep(int(resp.headers.get("Retry-After", 2 ** attempt)))
                 continue
             if resp.status_code >= 400:
                 raise GraphError(f"{method} {url} -> {resp.status_code}: {resp.text[:800]}", resp.status_code)
-            if raw:
-                return resp.content
             if resp.content and "json" in resp.headers.get("Content-Type", ""):
                 return resp.json()
             return None
@@ -82,9 +110,7 @@ class GraphClient:
             items.extend(data.get("value", []))
         return items
 
-    # --- mail helpers -------------------------------------------------
-    def send_mail(self, mailbox: str, to: list[str], subject: str, body: str,
-                  cc: list[str] | None = None, reply_to: str | None = None) -> None:
+    def send_mail(self, to: list[str], subject: str, body: str, cc: list[str] | None = None) -> None:
         message: dict[str, Any] = {
             "subject": subject,
             "body": {"contentType": "Text", "content": body},
@@ -92,6 +118,4 @@ class GraphClient:
         }
         if cc:
             message["ccRecipients"] = [{"emailAddress": {"address": a}} for a in cc]
-        if reply_to:
-            message["replyTo"] = [{"emailAddress": {"address": reply_to}}]
-        self.post(f"/users/{mailbox}/sendMail", {"message": message, "saveToSentItems": True})
+        self.post("/me/sendMail", {"message": message, "saveToSentItems": True})

@@ -5,7 +5,6 @@ import argparse
 import sys
 from datetime import date, datetime
 from pathlib import Path
-from urllib.parse import urlparse
 
 from .config import Config, load_config
 from .graph import GraphClient
@@ -15,18 +14,7 @@ from .store import STATUSES, LeadStore, StateStore
 
 
 def graph_client(cfg: Config, dry_run: bool) -> GraphClient:
-    return GraphClient(cfg.azure_tenant_id, cfg.azure_client_id, cfg.azure_client_secret, dry_run=dry_run)
-
-
-def resolve_site_id(graph: GraphClient, site: str) -> str:
-    """Accept either a SharePoint site address (https://x.sharepoint.com/sites/Studio) or a site ID."""
-    if not site:
-        raise SystemExit("Set microsoft.sharepoint_site in config.yaml to your SharePoint site address.")
-    if not site.startswith("http"):
-        return site
-    parsed = urlparse(site.rstrip("/"))
-    path = parsed.path or "/"
-    return graph.get(f"/sites/{parsed.netloc}:{path}", params={"$select": "id"})["id"]
+    return GraphClient(cfg.token_cache, dry_run=dry_run)
 
 
 def meta_client(cfg: Config, dry_run: bool) -> MetaClient | None:
@@ -52,14 +40,16 @@ def build_parser() -> argparse.ArgumentParser:
     ap.add_argument("--dry-run", action="store_true", help="read real data but only print what would be written or sent")
     sub = ap.add_subparsers(dest="area", required=True)
 
-    s = sub.add_parser("setup", help="check connections and create the leads list")
+    sub.add_parser("login", help="sign in to the business Microsoft 365 mailbox (once)")
+
+    s = sub.add_parser("setup", help="check connections and create the Leads folder")
     ss = s.add_subparsers(dest="action", required=True)
     ss.add_parser("check")
-    ss.add_parser("leads-list")
+    ss.add_parser("leads")
 
     l = sub.add_parser("leads", help="leads manager")
     ls = l.add_subparsers(dest="action", required=True)
-    sync = ls.add_parser("sync", help="pull website form + social DM inquiries into the leads list")
+    sync = ls.add_parser("sync", help="pull website form + social DM inquiries into the Leads folder")
     sync.add_argument("--no-auto-reply", action="store_true")
     imp = ls.add_parser("import-csv", help="import a booking platform export")
     imp.add_argument("path", type=Path)
@@ -116,16 +106,24 @@ def main(argv: list[str] | None = None) -> None:
         return
 
     graph = graph_client(cfg, dry)
-    cfg.site_id = resolve_site_id(graph, cfg.site_id)
+
+    if args.area == "login":
+        who = graph.login()
+        print(f"Signed in as {who}. The sign-in is saved and refreshes automatically.")
+        if who and cfg.mailbox and who.lower() != cfg.mailbox.lower():
+            print(f"Note: config.yaml says the business mailbox is {cfg.mailbox}. Make sure that's the account you meant.")
+        return
 
     if args.area == "setup":
         if args.action == "check":
-            inbox = graph.get(f"/users/{cfg.mailbox}/mailFolders/inbox", params={"$select": "totalItemCount"})
-            print(f"Mailbox OK: {cfg.mailbox} ({inbox.get('totalItemCount')} items in inbox)")
-            graph.get(f"/users/{cfg.mailbox}/calendar", params={"$select": "name"})
+            me = graph.get("/me", params={"$select": "mail,userPrincipalName"})
+            print(f"Signed in as: {me.get('mail') or me.get('userPrincipalName')}")
+            inbox = graph.get("/me/mailFolders/inbox", params={"$select": "totalItemCount"})
+            print(f"Mailbox OK ({inbox.get('totalItemCount')} items in inbox)")
+            graph.get("/me/calendar", params={"$select": "name"})
             print("Calendar OK")
-            site = graph.get(f"/sites/{cfg.site_id}", params={"$select": "displayName,webUrl"})
-            print(f"SharePoint site OK: {site.get('displayName')} ({site.get('webUrl')})")
+            graph.get("/me/contactFolders", params={"$top": "1"})
+            print("Contacts OK")
             meta = meta_client(cfg, dry)
             if meta:
                 page = meta._call("GET", f"/{cfg.meta_page_id}", {"fields": "name"})
@@ -133,8 +131,7 @@ def main(argv: list[str] | None = None) -> None:
             else:
                 print("Meta not configured yet (social posting and DM capture are off).")
         else:
-            list_id = LeadStore(graph, cfg.site_id, cfg.leads_list_name).ensure_list()
-            print(f"Leads list ready: {cfg.leads_list_name} ({list_id})")
+            LeadStore(graph, cfg.leads_folder).ensure()
 
     elif args.area == "leads":
         if args.action == "sync":
@@ -154,7 +151,7 @@ def main(argv: list[str] | None = None) -> None:
             subject = email_manager.send_template(graph, cfg, args.template, args.to, parse_vars(args.var))
             print(f"Sent '{subject}' to {args.to}")
         else:
-            lead_emails = {l.email for l in LeadStore(graph, cfg.site_id, cfg.leads_list_name).all() if l.email}
+            lead_emails = {l.email for l in LeadStore(graph, cfg.leads_folder).all() if l.email}
             email_manager.send_digest(graph, cfg, lead_emails)
 
     elif args.area == "schedule":
@@ -166,7 +163,7 @@ def main(argv: list[str] | None = None) -> None:
             scheduling.reminders(graph, cfg, args.hours)
 
     elif args.area == "social":
-        state_store = StateStore(graph, cfg.site_id, cfg.state_folder)
+        state_store = StateStore(graph, cfg.state_folder)
         if args.action == "upcoming":
             social.upcoming(cfg, state_store.load(social.STATE_FILE))
         else:

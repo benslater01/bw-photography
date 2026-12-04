@@ -7,7 +7,7 @@ on:
   workflow_dispatch:
     inputs:
       command:
-        description: "Command to run, e.g. 'leads report' or 'social publish-due'"
+        description: "Command to run, e.g. 'setup check', 'setup leads', 'leads report'"
         required: true
         default: "setup check"
       dry_run:
@@ -24,22 +24,35 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 15
     env:
-      AZURE_TENANT_ID: ${{ secrets.AZURE_TENANT_ID }}
-      AZURE_CLIENT_ID: ${{ secrets.AZURE_CLIENT_ID }}
-      AZURE_CLIENT_SECRET: ${{ secrets.AZURE_CLIENT_SECRET }}
+      TOKEN_KEY: ${{ secrets.TOKEN_KEY }}
       META_PAGE_ACCESS_TOKEN: ${{ secrets.META_PAGE_ACCESS_TOKEN }}
     steps:
       - uses: actions/checkout@v4
+      - name: Check config
+        id: cfg
+        run: |
+          if [ -f config.yaml ]; then echo "ready=true" >> "$GITHUB_OUTPUT"
+          else echo "::notice::No config.yaml committed yet, so jobs are skipped. See README."; fi
       - uses: actions/setup-python@v5
+        if: steps.cfg.outputs.ready
         with:
           python-version: "3.12"
       - run: pip install .
-      - name: Check config
-        if: hashFiles('config.yaml') == ''
-        run: echo "::notice::No config.yaml committed yet, so scheduled jobs are skipped. See README step 5."
+        if: steps.cfg.outputs.ready
+
+      # The Microsoft sign-in is kept encrypted in the Actions cache and refreshed every run.
+      - uses: actions/cache/restore@v4
+        if: steps.cfg.outputs.ready
+        with:
+          path: .token-cache.enc
+          key: ms-signin-${{ github.run_id }}
+          restore-keys: ms-signin-
+      - name: Unlock sign-in
+        if: steps.cfg.outputs.ready && hashFiles('.token-cache.enc') != ''
+        run: openssl enc -d -aes-256-cbc -pbkdf2 -in .token-cache.enc -out .token-cache.json -pass env:TOKEN_KEY
 
       - name: Frequent jobs
-        if: github.event.schedule == '*/30 * * * *' && hashFiles('config.yaml') != ''
+        if: steps.cfg.outputs.ready && github.event.schedule == '*/30 * * * *'
         run: |
           status=0
           bw leads sync || status=1
@@ -47,7 +60,7 @@ jobs:
           exit $status
 
       - name: Daily jobs
-        if: github.event.schedule == '7 13 * * *' && hashFiles('config.yaml') != ''
+        if: steps.cfg.outputs.ready && github.event.schedule == '7 13 * * *'
         run: |
           status=0
           bw schedule reminders || status=1
@@ -56,8 +69,17 @@ jobs:
           exit $status
 
       - name: Manual run
-        if: github.event_name == 'workflow_dispatch'
+        if: steps.cfg.outputs.ready && github.event_name == 'workflow_dispatch'
         env:
           COMMAND: ${{ inputs.command }}
           DRY: ${{ inputs.dry_run && '--dry-run' || '' }}
         run: bw $DRY $COMMAND
+
+      - name: Lock refreshed sign-in
+        if: always() && hashFiles('.token-cache.json') != ''
+        run: openssl enc -aes-256-cbc -pbkdf2 -salt -in .token-cache.json -out .token-cache.enc -pass env:TOKEN_KEY
+      - uses: actions/cache/save@v4
+        if: always() && hashFiles('.token-cache.json') != ''
+        with:
+          path: .token-cache.enc
+          key: ms-signin-${{ github.run_id }}

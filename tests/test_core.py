@@ -190,3 +190,97 @@ Submitted via your website BW Photography"""
     got = parse_form_email(body)
     assert got == {"name": "Alex Rivera", "email": "alex.rivera@example.com", "phone": "5550101234",
                    "session_type": "Wedding", "event_date": "6/12/2027"}
+
+
+def test_lead_roundtrips_through_outlook_contact():
+    from bw_photography.store import Lead as L
+    lead = L(name="Alex Rivera", email="alex@example.com", phone="555", source="Pixieset",
+             source_id="email:abc", status="Contacted", session_type="Wedding", event_date="6/12/2027",
+             message="Hi there", followups=1, notes="Loves golden hour",
+             last_contacted=datetime(2026, 12, 1, tzinfo=timezone.utc))
+    contact = lead.to_contact()
+    assert contact["categories"] == ["Lead: Contacted"]
+    assert "Wedding" in contact["personalNotes"]
+    contact["id"] = "C1"
+    back = L.from_contact(contact)
+    for attr in ("name", "email", "phone", "source", "source_id", "status", "session_type",
+                 "event_date", "message", "followups", "notes", "last_contacted"):
+        assert getattr(back, attr) == getattr(lead, attr), attr
+    assert back.item_id == "C1"
+
+
+def test_status_changed_by_hand_in_outlook_wins():
+    from bw_photography.store import Lead as L
+    contact = L(name="A", source="Website", source_id="x", status="Contacted").to_contact()
+    contact["categories"] = ["Lead: Booked", "VIP"]
+    back = L.from_contact(contact)
+    assert back.status == "Booked" and back.other_categories == ["VIP"]
+    assert L.from_contact({**back.to_contact(), "id": "1"}).other_categories == ["VIP"]
+
+
+def test_contact_added_by_hand_becomes_manual_lead():
+    from bw_photography.store import Lead as L
+    back = L.from_contact({"id": "9", "displayName": "Pat", "emailAddresses": [{"address": "PAT@x.com"}],
+                           "personalNotes": "met at expo"})
+    assert (back.source, back.status, back.email, back.notes) == ("Manual", "New", "pat@x.com", "met at expo")
+
+
+class FakeGraph:
+    """In-memory stand-in for the mailbox: contact folders, contacts, inbox, sent mail."""
+
+    def __init__(self, inbox):
+        self.inbox, self.contacts, self.sent, self.folders, self.patched = inbox, {}, [], [], {}
+
+    def get_all(self, path, params=None, headers=None):
+        if path == "/me/contactFolders":
+            return self.folders
+        if path.startswith("/me/contactFolders/"):
+            return list(self.contacts.values())
+        if path == "/me/mailFolders/inbox/messages":
+            return self.inbox
+        if path == "/me/outlook/masterCategories":
+            return []
+        raise AssertionError(path)
+
+    def post(self, path, body=None, **kw):
+        if path == "/me/contactFolders":
+            self.folders.append({"id": "F1", "displayName": body["displayName"]})
+            return {"id": "F1"}
+        if path.endswith("/contacts"):
+            cid = f"C{len(self.contacts) + 1}"
+            self.contacts[cid] = {**body, "id": cid}
+            return {"id": cid}
+        return {}
+
+    def patch(self, path, body, **kw):
+        self.patched[path] = body
+        if path.startswith("/me/contacts/"):
+            cid = path.rsplit("/", 1)[1]
+            self.contacts[cid] = {**self.contacts[cid], **body}
+
+    def send_mail(self, to, subject, body, cc=None):
+        self.sent.append((to, subject))
+
+
+def test_sync_pixieset_email_end_to_end(cfg):
+    from bw_photography import leads as leads_mod
+    from bw_photography.store import LeadStore as LS
+    cfg.pixieset_senders = ["notifications@pixiesetmail.com"]
+    cfg.auto_reply_pixieset = True
+    msg = {"id": "M1", "categories": [], "subject": "New inquiry form submission!",
+           "from": {"emailAddress": {"address": "notifications@pixiesetmail.com"}},
+           "body": {"content": "Name:\nAlex Rivera\n\nEmail address:\nalex@example.com\n\n"
+                               "Session Type:\nWedding\n\nComments:\n\n\nSubmitted via your website"}}
+    g = FakeGraph([msg])
+    LS(g, "Leads").ensure()
+    leads_mod.sync(g, cfg, meta=None, auto_reply=True)
+    (contact,) = g.contacts.values()
+    assert contact["displayName"] == "Alex Rivera"
+    assert contact["categories"] == ["Lead: Contacted"]
+    assert g.sent and g.sent[0][0] == ["alex@example.com"]
+    assert g.patched["/me/messages/M1"] == {"categories": ["BW Lead Captured"]}
+
+    # Second run: email is tagged now, so nothing new and no second reply.
+    msg["categories"] = ["BW Lead Captured"]
+    leads_mod.sync(g, cfg, meta=None, auto_reply=True)
+    assert len(g.contacts) == 1 and len(g.sent) == 1
