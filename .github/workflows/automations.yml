@@ -2,7 +2,7 @@ name: Business automations
 
 on:
   schedule:
-    - cron: "*/30 * * * *"   # every 30 min: capture leads, publish due posts
+    - cron: "0 * * * *"      # hourly: capture leads, publish due posts
     - cron: "7 13 * * *"     # daily ~8am Eastern: digest, follow-ups, session reminders
   workflow_dispatch:
     inputs:
@@ -52,7 +52,7 @@ jobs:
         run: openssl enc -d -aes-256-cbc -pbkdf2 -in .token-cache.enc -out .token-cache.json -pass env:TOKEN_KEY
 
       - name: Frequent jobs
-        if: steps.cfg.outputs.ready && github.event.schedule == '*/30 * * * *'
+        if: steps.cfg.outputs.ready && github.event.schedule == '0 * * * *'
         run: |
           status=0
           bw leads sync || status=1

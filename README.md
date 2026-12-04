@@ -50,12 +50,12 @@ Then add `META_PAGE_ACCESS_TOKEN` as a repository secret and the two IDs in `con
 
 ### What runs when
 
-- **Every 30 minutes:** `leads sync`, `social publish-due`
+- **Every hour:** `leads sync`, `social publish-due`
 - **Daily around 8am Eastern:** `schedule reminders`, `leads followups`, `email digest`
 
 You can run any command by hand from **Actions → Business automations → Run workflow** (dry run is on by default there, so it only shows what it would do).
 
-Keep this repository private.
+Keep this repository **private** (Settings → General → Danger Zone → Change visibility): run logs include lead names. Hourly runs fit within GitHub's free 2,000 minutes a month for private repositories.
 
 ## Commands
 
