@@ -44,8 +44,10 @@ class Config:
     signature: str = ""
     templates_dir: Path = Path("templates")
     form_senders: list[str] = field(default_factory=list)
+    pixieset_senders: list[str] = field(default_factory=list)
     form_lookback_days: int = 7
     auto_reply_new_leads: bool = True
+    auto_reply_pixieset: bool = False
     followup_after_days: int = 3
     max_followups: int = 2
     business_hours: dict = field(default_factory=dict)
@@ -62,6 +64,10 @@ class Config:
     azure_client_id: str = ""
     azure_client_secret: str = ""
     meta_page_access_token: str = ""
+
+    @property
+    def inquiry_senders(self) -> list[str]:
+        return self.form_senders + self.pixieset_senders
 
     def template_vars(self) -> dict[str, str]:
         return {
@@ -104,8 +110,10 @@ def load_config(path: str | Path = "config.yaml") -> Config:
         state_folder=ms.get("state_folder", "bw-automation"),
         templates_dir=base / raw.get("templates_dir", "templates"),
         form_senders=[s.lower() for s in leads.get("website_form_senders", [])],
+        pixieset_senders=[s.lower() for s in leads.get("pixieset_senders", [])],
         form_lookback_days=int(leads.get("form_lookback_days", 7)),
         auto_reply_new_leads=bool(leads.get("auto_reply_new_leads", True)),
+        auto_reply_pixieset=bool(leads.get("auto_reply_pixieset", False)),
         followup_after_days=int(leads.get("followup_after_days", 3)),
         max_followups=int(leads.get("max_followups", 2)),
         booking_csv_columns=leads.get("booking_csv_columns", {}),

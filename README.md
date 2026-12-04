@@ -4,7 +4,7 @@ Four managers for the business, run as scheduled scripts:
 
 | Manager | What it does |
 |---|---|
-| **Leads** | Pulls website form inquiries (from the inbox), Instagram and Facebook DMs, and booking platform CSV exports into one Microsoft List. Auto-replies to new leads, sends up to two follow-ups, tracks status (New, Contacted, Followed Up, Booked, Lost). |
+| **Leads** | Pulls website form and Pixieset inquiry notifications (from the inbox), Instagram and Facebook DMs, and CSV exports into one Microsoft List. Auto-replies to new leads, sends up to two follow-ups, tracks status (New, Contacted, Followed Up, Booked, Lost). |
 | **Email** | Sends templated emails from the business mailbox and a daily digest of unread mail to the owner. |
 | **Scheduling** | Shows open slots from business hours and the Outlook calendar, books sessions (Outlook sends the invite), marks the lead Booked, and emails clients a reminder before their session. |
 | **Social** | Publishes a queue of Instagram and Facebook posts (`posts/queue.yaml`) when they come due. Never double-posts. |
@@ -105,7 +105,7 @@ bw setup leads-list
 bw --dry-run leads sync
 ```
 
-For `website_form_senders`, open a recent form notification and copy the sender address. If a form uses unusual labels, add them to `FORM_LABELS` in `bw_photography/leads.py`.
+For `website_form_senders` and `pixieset_senders`, open a recent notification and copy the sender address. Pixieset notifications must arrive in the business mailbox: set it as the notification email in Pixieset, or forward them there with an Outlook rule (then the sender will be whoever forwards them). If an inquiry form uses unusual question labels, add them to `FORM_LABELS` in `bw_photography/leads.py`.
 
 ### 6. Turn on the schedule
 

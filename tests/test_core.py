@@ -121,3 +121,46 @@ def test_all_templates_render(cfg):
     for name in templates.available(cfg.templates_dir):
         subject, body = templates.render(cfg.templates_dir, name, {**cfg.template_vars(), "first_name": "Jo"})
         assert subject and body
+
+
+def test_parse_label_then_value_lines():
+    # How an HTML notification (like Pixieset's) reads once converted to text.
+    body = """You have a new inquiry!
+
+First Name
+
+Jane
+
+Last Name
+Doe
+
+Email
+jane@example.com
+
+Phone
+555-0100
+
+Event Type
+Newborn
+
+Event Date
+January 9, 2027
+
+Message
+Hi! Our baby is due Jan 2.
+We'd love an in-home session.
+
+View inquiry
+Pixieset Studio Manager"""
+    got = parse_form_email(body)
+    assert got["name"] == "Jane Doe"
+    assert got["email"] == "jane@example.com"
+    assert got["phone"] == "555-0100"
+    assert got["session_type"] == "Newborn"
+    assert got["event_date"] == "January 9, 2027"
+    assert got["message"] == "Hi! Our baby is due Jan 2.\nWe'd love an in-home session."
+
+
+def test_unknown_questions_dont_break_parsing():
+    got = parse_form_email("Name: Al\nHow did you hear about us: Instagram\nEmail: al@x.com")
+    assert got["name"] == "Al" and got["email"] == "al@x.com"

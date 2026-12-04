@@ -16,41 +16,75 @@ from .store import STATUSES, Lead, LeadStore
 
 CAPTURED_CATEGORY = "BW Lead Captured"
 
-# Label -> lead field. Matched case-insensitively at the start of a line, e.g. "Name: Jane Doe".
+# Label -> lead field, matched case-insensitively. Covers "Name: Jane Doe" on one line and
+# "Name" with "Jane Doe" on the next line (how HTML notifications like Pixieset's read as text).
 FORM_LABELS = {
-    "name": "name", "full name": "name", "your name": "name", "first name": "first_name",
-    "last name": "last_name",
+    "name": "name", "full name": "name", "your name": "name", "client name": "name",
+    "first name": "first_name", "last name": "last_name",
     "email": "email", "email address": "email", "your email": "email",
-    "phone": "phone", "phone number": "phone",
+    "phone": "phone", "phone number": "phone", "mobile": "phone", "cell": "phone",
     "session type": "session_type", "service": "session_type", "type of session": "session_type",
-    "what are you interested in": "session_type",
+    "what are you interested in": "session_type", "event type": "session_type",
+    "type of event": "session_type", "package": "session_type", "inquiry type": "session_type",
     "date": "event_date", "event date": "event_date", "wedding date": "event_date",
-    "preferred date": "event_date",
+    "preferred date": "event_date", "session date": "event_date", "desired date": "event_date",
     "message": "message", "comments": "message", "tell me more": "message",
-    "how can i help": "message", "details": "message",
+    "how can i help": "message", "details": "message", "additional information": "message",
+    "additional info": "message", "additional details": "message", "notes": "message",
+    "tell us about your session": "message", "anything else": "message",
 }
 EMAIL_RE = re.compile(r"[\w.+-]+@[\w-]+\.[\w.-]+")
+LABEL_RE = re.compile(r"^([A-Za-z ?'/]{2,40}?)\s*[:\-]\s*(.*)$")
+# Lines that mark the end of the form content (notification footers).
+FOOTER_RE = re.compile(r"^(view (in|inquiry|lead|contact)|reply |manage |sent (via|from)|you received|"
+                       r"powered by|unsubscribe|©|pixieset\b)", re.I)
+
+
+def _label_key(text: str) -> str | None:
+    return FORM_LABELS.get(text.strip().lower().rstrip(":?").strip())
 
 
 def parse_form_email(text: str) -> dict[str, str]:
-    """Parse 'Label: value' lines from a website form notification. Continuation lines
-    after a label (until the next label) are appended to that field."""
+    """Pull lead fields out of a form notification email (website form or Pixieset).
+    Lines after the message label are kept as part of the message until the next label."""
     result: dict[str, str] = {}
-    current = None
-    label_re = re.compile(r"^\s*\**\s*([A-Za-z ?']{2,40}?)\s*\**\s*[:\-]\s*(.*)$")
-    for line in text.splitlines():
-        m = label_re.match(line)
-        key = FORM_LABELS.get(m.group(1).strip().lower().rstrip("?")) if m else None
+    current = None   # field that receives continuation lines (only "message" does)
+    awaiting = None  # label seen alone on a line; the next non-empty line is its value
+
+    def put(key: str, value: str) -> None:
+        sep = "\n" if key == "message" else " "
+        result[key] = (result.get(key, "") + sep + value).strip() if result.get(key) else value
+
+    for raw in text.splitlines():
+        line = raw.strip().strip("*").strip()
+        if not line:
+            continue
+        if FOOTER_RE.match(line):
+            break
+        key = _label_key(line)
         if key:
-            current = key
-            value = m.group(2).strip()
-            result[key] = (result.get(key, "") + " " + value).strip() if value else result.get(key, "")
-        elif current == "message" and line.strip():
-            result["message"] = (result.get("message", "") + "\n" + line.strip()).strip()
-        elif not line.strip():
-            current = current if current == "message" else None
+            awaiting = current = key
+            continue
+        m = LABEL_RE.match(line)
+        key = _label_key(m.group(1)) if m else None
+        if key:
+            current, awaiting = key, None
+            if m.group(2).strip():
+                put(key, m.group(2).strip())
+            else:
+                awaiting = key
+            continue
+        if awaiting:
+            put(awaiting, line)
+            awaiting = None
+            continue
+        if current == "message":
+            put("message", line)
+
     if "name" not in result and ("first_name" in result or "last_name" in result):
-        result["name"] = f"{result.pop('first_name', '')} {result.pop('last_name', '')}".strip()
+        result["name"] = f"{result.get('first_name', '')} {result.get('last_name', '')}".strip()
+    result.pop("first_name", None)
+    result.pop("last_name", None)
     if "email" in result:
         found = EMAIL_RE.search(result["email"])
         result["email"] = found.group(0).lower() if found else ""
@@ -60,7 +94,7 @@ def parse_form_email(text: str) -> dict[str, str]:
 # ---------------------------------------------------------------- sources
 def from_form_emails(graph: GraphClient, cfg: Config) -> list[tuple[Lead, str]]:
     """Returns (lead, message_id) pairs for form notifications not yet captured."""
-    if not cfg.form_senders:
+    if not cfg.inquiry_senders:
         return []
     since = (datetime.now(timezone.utc) - timedelta(days=cfg.form_lookback_days)).strftime("%Y-%m-%dT%H:%M:%SZ")
     messages = graph.get_all(f"/users/{cfg.mailbox}/mailFolders/inbox/messages", params={
@@ -71,16 +105,19 @@ def from_form_emails(graph: GraphClient, cfg: Config) -> list[tuple[Lead, str]]:
     found = []
     for m in messages:
         sender = (m.get("from", {}).get("emailAddress", {}).get("address") or "").lower()
-        if sender not in cfg.form_senders or CAPTURED_CATEGORY in (m.get("categories") or []):
+        if sender not in cfg.inquiry_senders or CAPTURED_CATEGORY in (m.get("categories") or []):
             continue
         fields = parse_form_email(m.get("body", {}).get("content", ""))
         if not fields.get("email") and not fields.get("name"):
-            print(f"  ! Could not parse form email '{m.get('subject')}'. Check the labels in leads.py FORM_LABELS.")
+            print(f"  ! Could not read a name or email from '{m.get('subject')}'. "
+                  "Add its labels to FORM_LABELS in leads.py.")
             continue
         found.append((Lead(
             name=fields.get("name", ""), email=fields.get("email", ""), phone=fields.get("phone", ""),
             session_type=fields.get("session_type", ""), event_date=fields.get("event_date", ""),
-            message=fields.get("message", ""), source="Website", source_id=f"email:{m['id']}",
+            message=fields.get("message", ""),
+            source="Pixieset" if sender in cfg.pixieset_senders else "Website",
+            source_id=f"email:{m['id']}",
         ), m["id"]))
     return found
 
@@ -182,7 +219,9 @@ def sync(graph: GraphClient, cfg: Config, meta: MetaClient | None, auto_reply: b
     now = datetime.now(timezone.utc)
     for lead in new:
         store.add(lead)  # record first, so a failed send never causes a duplicate reply later
-        if auto_reply and lead.email:
+        # Pixieset can send its own auto-response, so ours is off for Pixieset leads by default.
+        reply = auto_reply and lead.email and (lead.source != "Pixieset" or cfg.auto_reply_pixieset)
+        if reply:
             send_template(graph, cfg, "inquiry_reply", lead.email, {
                 "first_name": first_name(lead.name), "session_type": lead.session_type or "session"})
             lead.status, lead.last_contacted = "Contacted", now

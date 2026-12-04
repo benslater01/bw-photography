@@ -23,8 +23,15 @@ leads:
   # Sender addresses of your website form notifications (e.g. Squarespace, Wix, WordPress forms).
   website_form_senders:
     - form-submission@squarespace.info
+  # Sender address of Pixieset's new-inquiry notification emails. Copy it from one you've
+  # received (if you forward them, use the address they arrive from in the business mailbox).
+  pixieset_senders:
+    - ""
   form_lookback_days: 7
   auto_reply_new_leads: true
+  # Pixieset can send its own auto-response to inquiries. Leave this off if yours does,
+  # so clients don't get two replies.
+  auto_reply_pixieset: false
   followup_after_days: 3
   max_followups: 2
   # Column headers in your booking platform's CSV export.

@@ -36,7 +36,7 @@ def build_digest(messages: list[dict], cfg: Config, lead_emails: set[str]) -> st
         sender = (m.get("from", {}).get("emailAddress", {}).get("address") or "").lower()
         name = m.get("from", {}).get("emailAddress", {}).get("name") or sender
         line = f"- {name}: {m.get('subject') or '(no subject)'}\n    {(m.get('bodyPreview') or '')[:160]}"
-        if sender in cfg.form_senders:
+        if sender in cfg.inquiry_senders:
             groups["New inquiries"].append(line)
         elif sender in lead_emails:
             groups["Existing leads and clients"].append(line)

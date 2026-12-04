@@ -9,7 +9,7 @@ from typing import Any
 from .graph import GraphClient, GraphError
 
 STATUSES = ["New", "Contacted", "Followed Up", "Booked", "Lost"]
-SOURCES = ["Website", "Instagram DM", "Facebook DM", "Booking Platform", "Email", "Manual"]
+SOURCES = ["Website", "Pixieset", "Instagram DM", "Facebook DM", "Booking Platform", "Email", "Manual"]
 
 LEAD_COLUMNS = [
     {"name": "Email", "text": {}},
